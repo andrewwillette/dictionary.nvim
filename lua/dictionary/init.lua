@@ -11,6 +11,27 @@ local function parse_response(body)
   return data, nil
 end
 
+local POPUP_WIDTH = 70
+
+local function wrap_text(text, indent, max_width)
+  local result = {}
+  local limit = max_width - #indent
+  while #text > limit do
+    local break_at = limit
+    -- walk back to find a space
+    while break_at > 1 and text:sub(break_at, break_at) ~= " " do
+      break_at = break_at - 1
+    end
+    if break_at == 1 then break_at = limit end -- no space found, hard break
+    table.insert(result, indent .. text:sub(1, break_at):gsub("%s+$", ""))
+    text = text:sub(break_at + 1)
+  end
+  if #text > 0 then
+    table.insert(result, indent .. text)
+  end
+  return result
+end
+
 local function format_content(data)
   local lines = {}
   local entry = data[1]
@@ -22,15 +43,30 @@ local function format_content(data)
   for _, meaning in ipairs(entry.meanings or {}) do
     table.insert(lines, "  [" .. (meaning.partOfSpeech or "unknown") .. "]")
     for i, def in ipairs(meaning.definitions or {}) do
-      local wrapped = vim.split(
-        vim.fn.wordwrap and def.definition or def.definition, "\n", { plain = true }
-      )
-      table.insert(lines, "  " .. i .. ". " .. (wrapped[1] or ""))
-      for j = 2, #wrapped do
-        table.insert(lines, "     " .. wrapped[j])
+      local prefix = "  " .. i .. ". "
+      local continuation = string.rep(" ", #prefix)
+      local first_line = prefix .. (def.definition or "")
+      if #first_line <= POPUP_WIDTH then
+        table.insert(lines, first_line)
+      else
+        local wrapped = wrap_text(def.definition or "", continuation, POPUP_WIDTH)
+        table.insert(lines, prefix .. table.remove(wrapped, 1):gsub("^%s+", ""))
+        for _, l in ipairs(wrapped) do
+          table.insert(lines, l)
+        end
       end
       if def.example then
-        table.insert(lines, '     ex: "' .. def.example .. '"')
+        local ex_prefix = "     ex: \""
+        local ex_text = ex_prefix .. def.example .. "\""
+        if #ex_text <= POPUP_WIDTH then
+          table.insert(lines, ex_text)
+        else
+          local wrapped = wrap_text(def.example .. "\"", string.rep(" ", #ex_prefix), POPUP_WIDTH)
+          table.insert(lines, ex_prefix .. table.remove(wrapped, 1):gsub("^%s+", ""))
+          for _, l in ipairs(wrapped) do
+            table.insert(lines, l)
+          end
+        end
       end
     end
     table.insert(lines, "")
@@ -44,11 +80,7 @@ local function open_popup(lines)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   vim.bo[buf].modifiable = false
 
-  local max_width = 0
-  for _, line in ipairs(lines) do
-    max_width = math.max(max_width, #line)
-  end
-  local width = math.min(math.max(max_width, 40), 80)
+  local width = POPUP_WIDTH
   local height = math.min(#lines, 30)
 
   local ui = vim.api.nvim_list_uis()[1]
